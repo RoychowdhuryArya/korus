@@ -34,14 +34,24 @@ const imageCount = { show: 1, space: 4, artist: 0 };
 export async function start(t, env = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'korus-'));
   const uploadDir = join(dir, 'uploads');
-  const app = createApp({ dbPath: join(dir, 'test.db'), uploadDir, env });
+  const dbPath = join(dir, 'test.db');
+  // KORUS_TEST_LIBSQL=1 runs the same tests through the client used with Turso.
+  const dbClient = process.env.KORUS_TEST_LIBSQL
+    ? (await import('@libsql/client')).createClient({ url: 'file:' + dbPath.replaceAll('\\', '/') })
+    : undefined;
+  const app = await createApp({ dbPath, dbClient, uploadDir, env });
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(async () => {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
     app.locals.db.close();
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch (error) {
+      // On Windows the libsql driver keeps its file open until the process ends.
+      if (!dbClient) throw error;
+    }
   });
   const base = `http://127.0.0.1:${server.address().port}`;
 

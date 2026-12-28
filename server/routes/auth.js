@@ -29,10 +29,10 @@ export function authRoutes({ db, env }) {
   const router = Router();
   router.use('/auth', rateLimit());
 
-  function session(req, res, { id, email, name, role }) {
+  async function session(req, res, { id, email, name, role }) {
     const raw = token();
     const maxAge = 30 * 86400000;
-    db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(hash(raw), id, Date.now() + maxAge);
+    await db.run('INSERT INTO sessions VALUES (?,?,?)', [hash(raw), id, Date.now() + maxAge]);
     res.cookie('session', raw, {
       httpOnly: true,
       sameSite: 'lax',
@@ -45,7 +45,7 @@ export function authRoutes({ db, env }) {
     });
   }
 
-  router.post('/auth/signup', requireBody, (req, res) => {
+  router.post('/auth/signup', requireBody, async (req, res) => {
     const email = text(req.body.email).toLowerCase();
     const name = text(req.body.name);
     const role = text(req.body.role);
@@ -59,23 +59,27 @@ export function authRoutes({ db, env }) {
     if (Object.keys(fields).length)
       return res.status(400).json({ error: 'Please check your account details', fields });
     const { digest, salt } = password(pass);
-    let result;
+    let id;
     try {
-      result = db
-        .prepare('INSERT INTO users (email,password,salt,role,name) VALUES (?,?,?,?,?)')
-        .run(email, digest, salt, role, name);
+      id = await db.run('INSERT INTO users (email,password,salt,role,name) VALUES (?,?,?,?,?)', [
+        email,
+        digest,
+        salt,
+        role,
+        name,
+      ]);
     } catch (error) {
       if (!error.message.includes('UNIQUE constraint failed')) throw error;
       const message = 'That email is already registered';
       return res.status(409).json({ error: message, fields: { email: message } });
     }
-    session(req, res, { id: Number(result.lastInsertRowid), email, name, role });
+    await session(req, res, { id, email, name, role });
   });
 
-  router.post('/auth/login', requireBody, (req, res) => {
-    const user = db
-      .prepare('SELECT * FROM users WHERE email=?')
-      .get(text(req.body.email).toLowerCase());
+  router.post('/auth/login', requireBody, async (req, res) => {
+    const user = await db.get('SELECT * FROM users WHERE email=?', [
+      text(req.body.email).toLowerCase(),
+    ]);
     const pass = req.body.password;
     if (
       !user ||
@@ -84,12 +88,12 @@ export function authRoutes({ db, env }) {
       !matches(pass, user.salt, user.password)
     )
       return res.status(401).json({ error: 'Email or password is incorrect' });
-    session(req, res, user);
+    await session(req, res, user);
   });
 
-  router.post('/auth/logout', (req, res) => {
+  router.post('/auth/logout', async (req, res) => {
     const raw = sessionToken(req);
-    if (raw) db.prepare('DELETE FROM sessions WHERE token=?').run(hash(raw));
+    if (raw) await db.run('DELETE FROM sessions WHERE token=?', [hash(raw)]);
     res.clearCookie('session');
     res.json({ ok: true });
   });

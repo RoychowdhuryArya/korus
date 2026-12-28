@@ -1,27 +1,30 @@
 import express from 'express';
-import { mkdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir, openDb, root } from './db.js';
 import { hash } from './auth.js';
 import { categories } from './listings.js';
 import { sessionToken } from './http.js';
+import { blobStorage, diskStorage } from './uploads.js';
 import { authRoutes } from './routes/auth.js';
 import { listingRoutes } from './routes/listings.js';
 import { paymentRoutes, webhook } from './routes/payments.js';
 
 const publicDir = join(root, 'public');
+// Read through import.meta.url so Vercel includes the file with the server code.
+const page = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const bodyErrors = {
   'entity.parse.failed': 'The request body is not valid JSON',
   'entity.too.large': 'The request is too large',
 };
 
-export function createApp({ dbPath, uploadDir, env = process.env } = {}) {
-  dbPath ??= join(dataDir(env), 'korus.db');
+export async function createApp({ dbPath, dbClient, uploadDir, env = process.env } = {}) {
   uploadDir ??= join(dataDir(env), 'uploads');
   const app = express();
-  const db = openDb(dbPath);
+  if (env.VERCEL) app.set('trust proxy', true); // Vercel sets X-Forwarded-For itself.
+  const db = await openDb({ path: dbPath, env, client: dbClient });
   app.locals.db = db;
-  mkdirSync(uploadDir, { recursive: true });
+  const storage = env.VERCEL || env.BLOB_READ_WRITE_TOKEN ? blobStorage() : diskStorage(uploadDir);
 
   const days = Number(env.LISTING_DAYS || 30);
   const fees = {
@@ -32,16 +35,16 @@ export function createApp({ dbPath, uploadDir, env = process.env } = {}) {
   const mode =
     env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET
       ? 'razorpay'
-      : env.NODE_ENV === 'production'
+      : env.NODE_ENV === 'production' && env.DEMO_PAYMENTS !== 'true'
         ? 'unavailable'
         : 'demo';
-  const context = { db, env, uploadDir, days, fees, mode };
+  const context = { db, env, storage, days, fees, mode };
 
   // Before express.json(): the signature is computed over the raw bytes.
   app.post('/api/payments/webhook', express.raw({ type: 'application/json' }), webhook(context));
   app.use(express.json());
 
-  app.use((req, res, next) => {
+  app.use('/api', async (req, res, next) => {
     const origin = req.get('origin');
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && origin) {
       let host;
@@ -53,11 +56,10 @@ export function createApp({ dbPath, uploadDir, env = process.env } = {}) {
     }
     const raw = sessionToken(req);
     if (raw)
-      req.user = db
-        .prepare(
-          'SELECT users.id, users.role, users.email, users.name FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=? AND expires>?',
-        )
-        .get(hash(raw), Date.now());
+      req.user = await db.get(
+        'SELECT users.id, users.role, users.email, users.name FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=? AND expires>?',
+        [hash(raw), Date.now()],
+      );
     next();
   });
 
@@ -90,7 +92,7 @@ export function createApp({ dbPath, uploadDir, env = process.env } = {}) {
   app.get('/{*path}', (req, res, next) =>
     req.path.startsWith('/api/') || /[.][^/]+$/.test(req.path)
       ? next()
-      : res.sendFile('index.html', { root: publicDir }),
+      : res.type('html').send(page),
   );
   app.use((req, res) => res.status(404).json({ error: 'Not found' }));
   app.use((err, req, res, next) => {

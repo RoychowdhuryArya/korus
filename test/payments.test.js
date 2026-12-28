@@ -31,7 +31,7 @@ test('demo payment extends once per order and records it', async (t) => {
   const first = (await verify()).body.listing;
   assert.equal(first.status, 'live');
   assert.equal((await verify()).body.listing.paid_until, first.paid_until);
-  const row = app.locals.db.prepare('SELECT * FROM orders WHERE id=?').get(order_id);
+  const row = await app.locals.db.get('SELECT * FROM orders WHERE id=?', [order_id]);
   assert.equal(row.amount, 29900);
   assert.ok(row.created_at && row.paid_at);
 });
@@ -74,16 +74,16 @@ test('razorpay signatures and webhook', async (t) => {
       body: event,
       headers: { 'content-type': 'application/json', 'x-razorpay-signature': signature },
     });
-  const paidUntil = () =>
-    app.locals.db.prepare('SELECT paid_until FROM listings WHERE id=?').get(id).paid_until;
-  const before = paidUntil();
+  const paidUntil = async () =>
+    (await app.locals.db.get('SELECT paid_until FROM listings WHERE id=?', [id])).paid_until;
+  const before = await paidUntil();
   assert.equal((await hook('bad')).status, 400);
   assert.equal((await hook(hmac(keys.RAZORPAY_WEBHOOK_SECRET, event))).status, 200);
-  assert.equal(paidUntil(), before + 30 * 86400000);
+  assert.equal(await paidUntil(), before + 30 * 86400000);
   await hook(hmac(keys.RAZORPAY_WEBHOOK_SECRET, event));
-  assert.equal(paidUntil(), before + 30 * 86400000);
+  assert.equal(await paidUntil(), before + 30 * 86400000);
   assert.equal(
-    app.locals.db.prepare('SELECT payment_id FROM orders WHERE id=?').get(second.order_id)
+    (await app.locals.db.get('SELECT payment_id FROM orders WHERE id=?', [second.order_id]))
       .payment_id,
     'pay_2',
   );
@@ -119,11 +119,10 @@ test('a paid show is live until its event date', async (t) => {
   assert.ok((await edit('2020-01-01')).body.fields.date);
 
   // Once the event is over, a new date needs a new payment.
-  app.locals.db
-    .prepare(
-      "UPDATE listings SET data=json_set(data,'$.date','2020-01-01'), paid_until=1 WHERE id=?",
-    )
-    .run(id);
+  await app.locals.db.run(
+    "UPDATE listings SET data=json_set(data,'$.date','2020-01-01'), paid_until=1 WHERE id=?",
+    [id],
+  );
   assert.match((await order(token, id)).error, /date has passed/);
   assert.equal((await edit('2099-07-01')).body.listing.status, 'expired');
   assert.equal((await pay(token, id)).body.listing.paid_until, ends('2099-07-01'));

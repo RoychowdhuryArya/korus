@@ -8,7 +8,7 @@ const pattern = (value) => `%${value.slice(0, 200).replace(/[\\%_]/g, '\\$&')}%`
 export const today = () =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
-export function search(db, query) {
+export async function search(db, query) {
   const where = ['paid_until > ?'];
   const params = [Date.now()];
   const add = (clause, ...values) => {
@@ -34,11 +34,13 @@ export function search(db, query) {
   const condition = where.join(' AND ');
   const order = q('kind') === 'show' ? `${field('date')} ASC, id ASC` : 'id DESC';
   const page = Math.min(1e6, Math.max(1, parseInt(q('page'), 10) || 1));
-  const { total } = db
-    .prepare(`SELECT COUNT(*) AS total FROM listings WHERE ${condition}`)
-    .get(...params);
-  const rows = db
-    .prepare(`SELECT * FROM listings WHERE ${condition} ORDER BY ${order} LIMIT ? OFFSET ?`)
-    .all(...params, PAGE_SIZE, (page - 1) * PAGE_SIZE);
+  const { total } = await db.get(
+    `SELECT COUNT(*) AS total FROM listings WHERE ${condition}`,
+    params,
+  );
+  const rows = await db.all(
+    `SELECT * FROM listings WHERE ${condition} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    [...params, PAGE_SIZE, (page - 1) * PAGE_SIZE],
+  );
   return { rows, total, page, pages: Math.ceil(total / PAGE_SIZE) };
 }

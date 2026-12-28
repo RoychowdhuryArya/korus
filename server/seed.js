@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { openDb, dataDir, root } from './db.js';
+import { openDb, root } from './db.js';
 import { password } from './auth.js';
 import { record, normalise } from './listings.js';
 import { showEnds } from './payments.js';
@@ -10,6 +10,9 @@ import { poster, interior } from './art.js';
 if (process.env.NODE_ENV === 'production') throw Error('Seed is disabled in production');
 if (!process.env.SEED_PASSWORD || process.env.SEED_PASSWORD.length < 8)
   throw Error('Set SEED_PASSWORD to at least 8 characters');
+// The example password is public, so it must not open accounts on a hosted site.
+if (process.env.TURSO_DATABASE_URL && process.env.SEED_PASSWORD === 'korus-demo-pass')
+  throw Error('Choose your own SEED_PASSWORD for the hosted database');
 
 const shows = [
   [
@@ -129,37 +132,44 @@ const svg = (file, content) => {
   writeFileSync(join(demoDir, file), content);
   return '/demo/' + file;
 };
-const db = openDb(join(dataDir(), 'korus.db'));
+const db = await openDb();
 const { digest, salt } = password(process.env.SEED_PASSWORD);
 for (const role of ['lister', 'visitor'])
-  db.prepare('INSERT OR IGNORE INTO users (email,password,salt,role,name) VALUES (?,?,?,?,?)').run(
+  await db.run('INSERT OR IGNORE INTO users (email,password,salt,role,name) VALUES (?,?,?,?,?)', [
     `${role}@example.test`,
     digest,
     salt,
     role,
     role === 'lister' ? 'Demo lister' : 'Demo visitor',
-  );
-const user = db.prepare('SELECT id FROM users WHERE email=?').get('lister@example.test');
+  ]);
+const user = await db.get('SELECT id FROM users WHERE email=?', ['lister@example.test']);
 
-function add(kind, values, images) {
-  const exists = db
-    .prepare("SELECT 1 FROM listings WHERE user_id=? AND json_extract(data,'$.name')=?")
-    .get(user.id, values.name);
-  if (exists) return;
-  db.prepare('INSERT INTO listings (user_id,kind,data,images,paid_until) VALUES (?,?,?,?,?)').run(
-    user.id,
-    kind,
+// Running the seed again refreshes the demo dates instead of adding copies.
+async function add(kind, values, images) {
+  const row = [
     JSON.stringify(record(kind, normalise(values))),
     JSON.stringify(images),
     kind === 'show' ? showEnds(values.date) : Date.now() + 30 * 86400000,
+  ];
+  const old = await db.get(
+    "SELECT id FROM listings WHERE user_id=? AND json_extract(data,'$.name')=?",
+    [user.id, values.name],
   );
+  if (old)
+    await db.run('UPDATE listings SET data=?,images=?,paid_until=? WHERE id=?', [...row, old.id]);
+  else
+    await db.run('INSERT INTO listings (data,images,paid_until,user_id,kind) VALUES (?,?,?,?,?)', [
+      ...row,
+      user.id,
+      kind,
+    ]);
 }
 const contact = (n) => `00000 ${String(n).padStart(5, '0')}`;
 const map_url = 'https://maps.google.com/?q=Kolkata';
 
-shows.forEach(([name, organization, category, location, time, description], i) => {
+for (const [i, [name, organization, category, location, time, description]] of shows.entries()) {
   const date = new Date(Date.parse(today()) + (i * 4 + 2) * 86400000).toISOString().slice(0, 10);
-  add(
+  await add(
     'show',
     {
       name,
@@ -175,10 +185,10 @@ shows.forEach(([name, organization, category, location, time, description], i) =
     },
     [svg(`show-${i + 1}-1.svg`, poster(i, name))],
   );
-});
-spaces.forEach(([name, category, location, area, description], i) => {
+}
+for (const [i, [name, category, location, area, description]] of spaces.entries()) {
   const images = [0, 1, 2, 3].map((j) => svg(`space-${i + 1}-${j + 1}.svg`, interior(i, j, name)));
-  add(
+  await add(
     'space',
     {
       name,
@@ -191,9 +201,8 @@ spaces.forEach(([name, category, location, area, description], i) => {
     },
     images,
   );
-});
-artists.forEach(([name, category, description], i) =>
-  add('artist', { name, category, description, contact: contact(i + 301) }, []),
-);
+}
+for (const [i, [name, category, description]] of artists.entries())
+  await add('artist', { name, category, description, contact: contact(i + 301) }, []);
 db.close();
 console.log('Seed complete');

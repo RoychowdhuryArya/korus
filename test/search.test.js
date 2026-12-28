@@ -20,16 +20,17 @@ test('each filter, ordering, past shows, wildcards and paging', async (t) => {
   });
   // New shows cannot have a past date, so age this one in the database.
   const old = await create(token, 'show', { name: 'Old Show' });
-  app.locals.db
-    .prepare("UPDATE listings SET data=json_set(data,'$.date','2000-01-01') WHERE id=?")
-    .run(old.id);
+  await app.locals.db.run(
+    "UPDATE listings SET data=json_set(data,'$.date','2000-01-01') WHERE id=?",
+    [old.id],
+  );
   await create(token, 'space', { area_sqft: '500' });
   await create(token, 'space', {
     name: 'Big Room',
     area_sqft: '2000',
     category: 'rehearsal_space',
   });
-  app.locals.db.prepare('UPDATE listings SET paid_until=?').run(Date.now() + 86400000);
+  await app.locals.db.run('UPDATE listings SET paid_until=?', [Date.now() + 86400000]);
   const names = async (query) =>
     (await call('GET', `/api/listings?${new URLSearchParams(query)}`)).body.items.map(
       (item) => item.name,
@@ -57,7 +58,7 @@ test('each filter, ordering, past shows, wildcards and paging', async (t) => {
   assert.deepEqual(await names({ kind: 'space', min_area: '1000' }), ['Big Room']);
   assert.deepEqual(await names({ kind: 'space', max_area: '1000' }), ['Room']);
 
-  app.locals.db.exec(
+  await app.locals.db.run(
     'INSERT INTO listings (user_id,kind,data,images,paid_until) SELECT user_id,kind,data,images,paid_until FROM listings, (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<30) SELECT i FROM n) WHERE id=4',
   );
   const { body } = await call('GET', '/api/listings?kind=space&page=2');

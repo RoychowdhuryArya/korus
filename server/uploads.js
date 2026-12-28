@@ -1,5 +1,5 @@
 import multer from 'multer';
-import { unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
@@ -29,26 +29,57 @@ export const receiveImages = (req, res, next) =>
     res.status(400).json({ error: message, fields: { images: message } });
   });
 
-export function removeImages(uploadDir, urls) {
-  for (const url of urls)
-    if (url.startsWith('/uploads/'))
-      try {
-        unlinkSync(join(uploadDir, url.slice(9)));
-      } catch {}
+/** Stores photos on this computer's disk, served from /uploads. */
+export function diskStorage(dir) {
+  mkdirSync(dir, { recursive: true });
+  return {
+    async put(name, buffer) {
+      writeFileSync(join(dir, name), buffer);
+      return '/uploads/' + name;
+    },
+    async remove(urls) {
+      for (const url of urls)
+        if (url.startsWith('/uploads/'))
+          try {
+            unlinkSync(join(dir, url.slice(9)));
+          } catch {}
+    },
+  };
 }
 
-/** Writes the files, runs `commit(urls)`, and removes the new files if anything fails. */
-export function storeImages(uploadDir, files, commit) {
+/** Stores photos in a public Vercel Blob store. */
+export function blobStorage(load = () => import('@vercel/blob')) {
+  return {
+    async put(name, buffer, type) {
+      const { put } = await load();
+      const contentType = type === 'jpg' ? 'image/jpeg' : `image/${type}`;
+      return (await put(`uploads/${name}`, buffer, { access: 'public', contentType })).url;
+    },
+    async remove(urls) {
+      const stored = urls.filter((url) => url.startsWith('https://'));
+      if (!stored.length) return;
+      try {
+        const { del } = await load();
+        await del(stored);
+      } catch (error) {
+        console.error('Could not delete photos:', error.message);
+      }
+    },
+  };
+}
+
+/** Stores the files, runs `commit(urls)`, and removes the new files if anything fails. */
+export async function storeImages(storage, files, commit) {
   const urls = [];
   try {
     for (const file of files) {
-      const name = `${randomBytes(20).toString('hex')}.${imageType(file.buffer)}`;
-      urls.push('/uploads/' + name);
-      writeFileSync(join(uploadDir, name), file.buffer);
+      const type = imageType(file.buffer);
+      const name = `${randomBytes(20).toString('hex')}.${type}`;
+      urls.push(await storage.put(name, file.buffer, type));
     }
-    return commit(urls);
+    return await commit(urls);
   } catch (error) {
-    removeImages(uploadDir, urls);
+    await storage.remove(urls);
     throw error;
   }
 }

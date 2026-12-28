@@ -1,4 +1,5 @@
 import { api, json, esc as e, date, money } from './api.js';
+import { shrink } from './images.js';
 import {
   cards,
   image,
@@ -196,7 +197,7 @@ async function editor(id) {
     : { kind: new URLSearchParams(location.search).get('kind') || 'show' };
   if (!['show', 'space', 'artist'].includes(l.kind)) l.kind = 'show';
   const k = l.kind;
-  app.innerHTML = `<div class="wrap narrow">${heading(`${id ? 'Edit' : 'Add'} ${k}`)}<form id="editor" novalidate><input type="hidden" name="kind" value="${k}">${field('name', 'Name *', l.name)}${k === 'show' ? field('organization', 'Organization *', l.organization) + field('date', 'Date *', l.date, 'date') + field('time', 'Time', l.time, 'time') : ''}${k !== 'artist' ? field('location', 'Location *', l.location) + field('map_url', `Map URL${k === 'show' ? ' *' : ''}`, l.map_url, 'url') : ''}${field('contact', 'Contact *', l.contact)}${k === 'show' ? field('ticket', 'Ticket URL or phone', l.ticket) : ''}<label>Category *<select name="category">${options(config.categories[k], l.category, 'Choose a category')}</select><span class="field-error" data-error="category"></span></label>${k === 'space' ? field('area_sqft', 'Area in square feet *', l.area_sqft, 'number', 'min="1" step="1"') : ''}<label>Images ${k === 'artist' ? '(optional, up to 1)' : k === 'show' ? '(1–2 required)' : '(4–5 required)'}<input type="file" name="images" accept="image/jpeg,image/png,image/webp" ${k !== 'artist' ? 'multiple' : ''}><span class="field-error" data-error="images"></span></label><p>JPEG, PNG or WebP, up to 5 MB each.${id ? ' Leave empty to keep current images.' : ''}</p><div id="previews" class="previews">${(l.images || []).map((src, i) => `<img src="${e(src)}" alt="Current image ${i + 1}">`).join('')}</div><label>Description<textarea name="description" rows="6">${e(l.description)}</textarea><span class="field-error" data-error="description"></span></label><p class="form-error" role="alert" aria-live="polite"></p><button>${id ? 'Save changes' : 'Continue to payment'}</button></form><div id="pay-area" aria-live="polite"></div></div>`;
+  app.innerHTML = `<div class="wrap narrow">${heading(`${id ? 'Edit' : 'Add'} ${k}`)}<form id="editor" novalidate><input type="hidden" name="kind" value="${k}">${field('name', 'Name *', l.name)}${k === 'show' ? field('organization', 'Organization *', l.organization) + field('date', 'Date *', l.date, 'date') + field('time', 'Time', l.time, 'time') : ''}${k !== 'artist' ? field('location', 'Location *', l.location) + field('map_url', `Map URL${k === 'show' ? ' *' : ''}`, l.map_url, 'url') : ''}${field('contact', 'Contact *', l.contact)}${k === 'show' ? field('ticket', 'Ticket URL or phone', l.ticket) : ''}<label>Category *<select name="category">${options(config.categories[k], l.category, 'Choose a category')}</select><span class="field-error" data-error="category"></span></label>${k === 'space' ? field('area_sqft', 'Area in square feet *', l.area_sqft, 'number', 'min="1" step="1"') : ''}<label>Images ${k === 'artist' ? '(optional, up to 1)' : k === 'show' ? '(1–2 required)' : '(4–5 required)'}<input type="file" name="images" accept="image/jpeg,image/png,image/webp" ${k !== 'artist' ? 'multiple' : ''}><span class="field-error" data-error="images"></span></label><p>JPEG, PNG or WebP. Large photos are made smaller before upload.${id ? ' Leave empty to keep current images.' : ''}</p><div id="previews" class="previews">${(l.images || []).map((src, i) => `<img src="${e(src)}" alt="Current image ${i + 1}">`).join('')}</div><label>Description<textarea name="description" rows="6">${e(l.description)}</textarea><span class="field-error" data-error="description"></span></label><p class="form-error" role="alert" aria-live="polite"></p><button>${id ? 'Save changes' : 'Continue to payment'}</button></form><div id="pay-area" aria-live="polite"></div></div>`;
   const form = document.querySelector('#editor');
   let urls = [];
   form.elements.images.addEventListener('change', () => {
@@ -212,7 +213,9 @@ async function editor(id) {
     button.disabled = true;
     try {
       const data = new FormData(form);
-      if (!form.elements.images.files.length) data.delete('images');
+      data.delete('images');
+      for (const photo of await Promise.all(Array.from(form.elements.images.files, shrink)))
+        data.append('images', photo);
       const result = await api(id ? `/api/listings/${encodeURIComponent(id)}` : '/api/listings', {
         method: id ? 'PUT' : 'POST',
         body: data,

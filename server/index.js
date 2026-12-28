@@ -1,2 +1,4 @@
 import { createApp } from './app.js';
-createApp().listen(process.env.PORT || 3000, () => console.log('Korus is ready'));
+
+const app = await createApp();
+app.listen(process.env.PORT || 3000, () => console.log('Korus is ready'));

@@ -5,7 +5,7 @@ import { view } from '../listings.js';
 import { requireBody, requireUser, text } from '../http.js';
 
 export function webhook({ db, env, days }) {
-  return (req, res) => {
+  return async (req, res) => {
     const reject = (error) => res.status(400).json({ error });
     if (!env.RAZORPAY_WEBHOOK_SECRET) return reject('Webhooks are not configured');
     if (
@@ -22,8 +22,8 @@ export function webhook({ db, env, days }) {
     if (['payment.captured', 'order.paid'].includes(event?.event)) {
       const payment = event.payload?.payment?.entity;
       const id = text(payment?.order_id) || text(event.payload?.order?.entity?.id);
-      const order = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
-      if (order) markPaid(db, order, days, text(payment?.id) || null);
+      const order = await db.get('SELECT * FROM orders WHERE id=?', [id]);
+      if (order) await markPaid(db, order, days, text(payment?.id) || null);
     }
     res.json({ ok: true });
   };
@@ -33,9 +33,10 @@ export function paymentRoutes({ db, env, days, fees, mode }) {
   const router = Router();
 
   router.post('/payments/order', requireUser, requireBody, async (req, res) => {
-    const row = db
-      .prepare('SELECT * FROM listings WHERE id=? AND user_id=?')
-      .get(Number(req.body.listing_id) || 0, req.user.id);
+    const row = await db.get('SELECT * FROM listings WHERE id=? AND user_id=?', [
+      Number(req.body.listing_id) || 0,
+      req.user.id,
+    ]);
     if (!row) return res.status(404).json({ error: 'Listing not found' });
     if (mode === 'unavailable')
       return res
@@ -76,9 +77,10 @@ export function paymentRoutes({ db, env, days, fees, mode }) {
           .json({ error: 'Could not reach the payment provider. Please try again.' });
       }
     }
-    db.prepare(
+    await db.run(
       'INSERT INTO orders (id,user_id,listing_id,amount,created_at) VALUES (?,?,?,?,?)',
-    ).run(id, req.user.id, row.id, amount, Date.now());
+      [id, req.user.id, row.id, amount, Date.now()],
+    );
     res.json({
       order_id: id,
       amount,
@@ -88,13 +90,14 @@ export function paymentRoutes({ db, env, days, fees, mode }) {
     });
   });
 
-  router.post('/payments/verify', requireUser, requireBody, (req, res) => {
+  router.post('/payments/verify', requireUser, requireBody, async (req, res) => {
     const demo = req.body.demo === true;
     const orderKey = text(demo ? req.body.order_id : req.body.razorpay_order_id);
     const paymentId = text(req.body.razorpay_payment_id);
-    const order = db
-      .prepare('SELECT * FROM orders WHERE id=? AND user_id=?')
-      .get(orderKey, req.user.id);
+    const order = await db.get('SELECT * FROM orders WHERE id=? AND user_id=?', [
+      orderKey,
+      req.user.id,
+    ]);
     if (!order) return res.status(404).json({ error: 'Payment order not found' });
     const valid = demo
       ? mode === 'demo'
@@ -105,10 +108,10 @@ export function paymentRoutes({ db, env, days, fees, mode }) {
           sign(env.RAZORPAY_KEY_SECRET, `${orderKey}|${paymentId}`),
         );
     if (!valid) return res.status(400).json({ error: 'Payment could not be verified' });
-    markPaid(db, order, days, demo ? null : paymentId);
-    const row = db.prepare('SELECT * FROM listings WHERE id=?').get(order.listing_id);
+    await markPaid(db, order, days, demo ? null : paymentId);
+    const row = await db.get('SELECT * FROM listings WHERE id=?', [order.listing_id]);
     if (!row) return res.status(404).json({ error: 'This listing has been deleted' });
-    res.json({ listing: view(db, row, req.user) });
+    res.json({ listing: view(row, req.user) });
   });
   return router;
 }

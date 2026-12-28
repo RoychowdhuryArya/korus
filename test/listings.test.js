@@ -55,7 +55,7 @@ test('uploads get typed names, are replaced on edit and removed if the write fai
   assert.match(replaced.body.listing.images[0], /\.webp$/);
   assert.equal(readdirSync(uploadDir).length, 1);
 
-  app.locals.db.exec(
+  await app.locals.db.run(
     "CREATE TRIGGER fail BEFORE UPDATE ON listings BEGIN SELECT RAISE(ABORT,'no'); END",
   );
   t.mock.method(console, 'error', () => {});

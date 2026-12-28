@@ -9,29 +9,20 @@ export const orderId = () => `demo_${randomBytes(16).toString('hex')}`;
 /** A paid show stays live until the end of its event date in India. */
 export const showEnds = (date) => Date.parse(`${date}T23:59:59+05:30`);
 
-export function markPaid(db, order, days, paymentId = null) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const fresh = db.prepare('SELECT * FROM orders WHERE id=?').get(order.id);
-    if (!fresh.paid) {
-      const now = Date.now();
-      const listing = db.prepare('SELECT * FROM listings WHERE id=?').get(fresh.listing_id);
-      if (listing) {
-        const until =
-          listing.kind === 'show'
-            ? showEnds(JSON.parse(listing.data).date)
-            : Math.max(listing.paid_until ?? 0, now) + days * 86400000;
-        db.prepare('UPDATE listings SET paid_until=? WHERE id=?').run(until, listing.id);
-      }
-      db.prepare('UPDATE orders SET paid=1, payment_id=?, paid_at=? WHERE id=?').run(
-        paymentId,
-        now,
-        fresh.id,
-      );
-    }
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
+/** Marks an order paid and extends its listing. Repeating it for the same order does nothing. */
+export async function markPaid(db, order, days, paymentId = null) {
+  const now = Date.now();
+  await db.batch([
+    [
+      `UPDATE listings SET paid_until = CASE kind
+         WHEN 'show' THEN unixepoch(json_extract(data,'$.date') || 'T23:59:59+05:30') * 1000
+         ELSE max(coalesce(paid_until,0),?) + ? END
+       WHERE id = (SELECT listing_id FROM orders WHERE id=? AND paid=0)`,
+      [now, days * 86400000, order.id],
+    ],
+    [
+      'UPDATE orders SET paid=1, payment_id=?, paid_at=? WHERE id=? AND paid=0',
+      [paymentId, now, order.id],
+    ],
+  ]);
 }

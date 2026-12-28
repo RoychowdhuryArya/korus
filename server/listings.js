@@ -95,7 +95,8 @@ export const record = (kind, data) =>
     }),
   );
 
-export function view(db, row, user) {
+/** `savedIds` is the set of listing ids this visitor has saved. */
+export function view(row, user, savedIds) {
   const data = JSON.parse(row.data);
   const result = { id: row.id, kind: row.kind };
   for (const key of allFields) result[key] = data[key] ?? null;
@@ -105,9 +106,6 @@ export function view(db, row, user) {
     result.paid_until = row.paid_until ? new Date(row.paid_until).toISOString() : null;
     result.owned = true;
   }
-  if (user?.role === 'visitor')
-    result.saved = !!db
-      .prepare('SELECT 1 FROM saved WHERE user_id=? AND listing_id=?')
-      .get(user.id, row.id);
+  if (user?.role === 'visitor') result.saved = !!savedIds?.has(row.id);
   return result;
 }

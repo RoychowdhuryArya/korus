@@ -6,10 +6,16 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server/index.js",
     "seed": "node --env-file-if-exists=.env server/seed.js",
-    "test": "node --test"
+    "test": "node --test",
+    "seed:hosted": "node --env-file=.env.hosted server/seed.js"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "@vercel/blob": "^3.0.1",
     "express": "^5.3.0",
     "multer": "^2.5.0"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }
